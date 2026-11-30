@@ -40,14 +40,31 @@ const theModel = Model.extend({
   init() {
     this._super(...arguments);
 
+    if (this.isNew) {
+      this.eachAttribute((name, meta) => {
+        if (typeof meta.options?.defaultValue === 'function') {
+          this.set(name, this.get(name));
+        }
+      });
+    }
+
     this.updateSettings;
+  },
+
+  triggerLoaded() {
+    if (this.isDestroyed || this.isDestroying) {
+      return;
+    }
+    if (!this._wasLoadedCalled) {
+      this._wasLoadedCalled = true;
+      this.wasLoaded();
+    }
   },
 
   // Replace deprecated this.on('didLoad', ...) with an observer on isLoaded
   observeLoaded: observer('isLoaded', function () {
     if (this.isLoaded && !this._wasLoadedCalled) {
-      this._wasLoadedCalled = true;
-      this.wasLoaded();
+      this.triggerLoaded();
     }
   }),
   //cleaner: inject.service(),

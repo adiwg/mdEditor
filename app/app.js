@@ -26,6 +26,7 @@ import Route from '@ember/routing/route';
 import Component from '@ember/component';
 import Application from '@ember/application';
 import { registerDeprecationHandler } from '@ember/debug';
+import '@warp-drive/ember/install';
 import Resolver from './resolver';
 
 // ember-data 5.x's reactivity (used by Model/RecordArray/etc.) requires this

@@ -33,6 +33,7 @@ export async function seedSampleDataIfEmpty(store) {
 
   // Contacts and dictionaries first so a record's Point of Contact/
   // Responsible Party fields have something real to resolve against.
+  // eslint-disable-next-line no-unused-vars
   for (const contact of fixture.contacts) {
     const rec = store.createRecord('contact', {
       id: contact.id,
@@ -43,6 +44,7 @@ export async function seedSampleDataIfEmpty(store) {
     await rec.save();
   }
 
+  // eslint-disable-next-line no-unused-vars
   for (const dictionary of fixture.dictionaries) {
     const rec = store.createRecord('dictionary', {
       id: dictionary.id,
@@ -54,6 +56,7 @@ export async function seedSampleDataIfEmpty(store) {
     await rec.save();
   }
 
+  // eslint-disable-next-line no-unused-vars
   for (const record of fixture.records) {
     const rec = store.createRecord('record', {
       id: record.id,

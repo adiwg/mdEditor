@@ -21,6 +21,8 @@ This leg started as a narrow spike — does `liquid-fire` survive an Ember 5.x b
 - [x] liquid-fire compatibility assessed
 - [x] ember-data 4.x → 5.x API changes reviewed (Store rewrite, RequestManager)
 - [x] Real pre-existing user data path tested (migration script vs. an actual pre-collapse export, not just synthetic fixtures)
+- [ ] Embroider compatibility assessed (classic pipeline vs Embroider)
+- [ ] `@classic` audit — identify components ready to convert to native Glimmer
 
 ---
 

@@ -99,7 +99,7 @@ export default class IdRoute extends Route {
 
   @action
   error(error) {
-    if (error instanceof NotFoundError) {
+    if (error instanceof NotFoundError || error?.message?.includes('not found')) {
       this.flashMessages.warning(
         'No dictionary found! Re-directing to new record...'
       );

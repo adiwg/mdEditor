@@ -1,6 +1,7 @@
 'use strict';
 
 const EmberApp = require('ember-cli/lib/broccoli/ember-app');
+// eslint-disable-next-line node/no-extraneous-require
 const Funnel = require('broccoli-funnel');
 
 module.exports = function (defaults) {

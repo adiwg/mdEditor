@@ -1,26 +1,61 @@
-"use strict";
+'use strict';
 
-// ember-cli-app-version was removed earlier in the Ember 5.x migration
-// spike (its initializer wouldn't resolve under the newer build) and
-// nothing replaced it, leaving config.APP.version undefined everywhere
-// it's read (services/settings.js's lastVersion comparison,
-// control/md-repo-link's displayed version). Undefined never persists as
-// a comparable value once round-tripped through a save, so
-// settings.js's `lastVersion !== version` check was true on every single
-// boot forever - the Update Alert splash could never actually be
-// dismissed for good. Reading package.json's version directly is the
-// simplest stable replacement; this file runs in Node at build time, so
-// require() works fine here.
-var appVersion = require("../package.json").version;
+const { execSync } = require('child_process');
+const pkgVersion = require('../package.json').version;
+
+function formatAppVersion(environment) {
+  let shaPart = '';
+  try {
+    const sha = execSync('git rev-parse --short=8 HEAD', {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (sha) {
+      shaPart = `+${sha}`;
+    }
+  } catch (e) {
+    // fallback if built outside a git checkout
+  }
+
+  // Base semver (e.g. "1.4.0" from "1.4.0-dev.1")
+  const baseVersion = pkgVersion.replace(/-.*$/, '');
+  // Keep any numeric suffix like ".1" if present on "-dev.1"
+  const prereleaseNumMatch = pkgVersion.match(
+    /-(?:dev|develop|staging)(\.\d+)$/
+  );
+  const prereleaseNum = prereleaseNumMatch ? prereleaseNumMatch[1] : '';
+
+  if (environment === 'staging') {
+    return `${baseVersion}-staging${prereleaseNum}${shaPart}`;
+  }
+
+  if (environment === 'development' || environment === 'test') {
+    return `${baseVersion}-develop${prereleaseNum}${shaPart}`;
+  }
+
+  // production / master
+  return `${baseVersion}${shaPart}`;
+}
+
+// ember-cli-app-version was removed in the Ember 5.x migration because its
+// initializer wouldn't resolve under the newer build. We compute the
+// environment-aware version string (`1.4.0-develop+<sha>`,
+// `1.4.0-staging+<sha>`, `1.4.0+<sha>`) directly at build time via
+// formatAppVersion(environment) and assign it to both ENV.APP.version and
+// ENV['ember-cli-app-version'].version.
 
 module.exports = function (environment) {
   var deployTarget = process.env.DEPLOY_TARGET;
+  var appVersion = formatAppVersion(environment);
   var ENV = {
-    contentSecurityPolicy: {
-      "style-src": "'self' 'unsafe-inline'",
+    'ember-cli-app-version': {
+      version: appVersion,
     },
-    modulePrefix: "mdeditor",
-    podModulePrefix: "mdeditor/pods",
+    contentSecurityPolicy: {
+      'style-src': "'self' 'unsafe-inline'",
+    },
+    modulePrefix: 'mdeditor',
+    podModulePrefix: 'mdeditor/pods',
     environment: environment,
     rootURL: '/',
     // 'auto' is deprecated (Ember 4.x, removed in 5.0) - every other
@@ -28,8 +63,10 @@ module.exports = function (environment) {
     // the local dev-server default consistent with test/staging/production
     // for no behavior change (per the deprecation's own guidance).
     locationType: 'history',
-    thesauriManifestUrl: 'https://cdn.jsdelivr.net/gh/adiwg/mdKeywords@master/resources/manifest.json',
-    profilesManifestUrl: 'https://cdn.jsdelivr.net/gh/adiwg/mdProfiles@master/resources/manifest.json',
+    thesauriManifestUrl:
+      'https://cdn.jsdelivr.net/gh/adiwg/mdKeywords@master/resources/manifest.json',
+    profilesManifestUrl:
+      'https://cdn.jsdelivr.net/gh/adiwg/mdProfiles@master/resources/manifest.json',
     EmberENV: {
       FEATURES: {
         // Here you can enable experimental features on an ember canary build
@@ -40,26 +77,30 @@ module.exports = function (environment) {
         Date: false,
       },
     },
-    "ember-local-storage": {
+    'ember-local-storage': {
       fileExport: true,
+    },
+
+    emberPouch: {
+      eventuallyConsistent: false,
     },
 
     APP: {
       // Here you can pass flags/options to your application instance
       // when it is created
-      repository: "https://github.com/adiwg/mdEditor",
-      defaultProfileId: "org.adiwg.profile.full",
+      repository: 'https://github.com/adiwg/mdEditor',
+      defaultProfileId: 'org.adiwg.profile.full',
       version: appVersion,
     },
-    "ember-load": {
-      loadingIndicatorClass: "md-load-indicator",
+    'ember-load': {
+      loadingIndicatorClass: 'md-load-indicator',
     },
 
-    "ember-toggle": {
+    'ember-toggle': {
       includedThemes: [],
       //excludedThemes: ['flip'],
       // defaultShowLabels: true, // defaults to false
-      defaultTheme: "light", // defaults to 'default'
+      defaultTheme: 'light', // defaults to 'default'
       //defaultSize: 'small', // defaults to 'medium'
       // defaultOffLabel: 'False', // defaults to 'Off'
       // defaultOnLabel: 'True' // defaults to 'On'
@@ -86,65 +127,52 @@ module.exports = function (environment) {
       // `@service('resize') resizeService` explicitly.
       injectionFactories: [],
     },
-    "ember-cli-bootstrap-datetimepicker": {
-      icons: {
-        time: "fa fa-clock-o",
-        date: "fa fa-calendar",
-        up: "fa fa-chevron-up",
-        down: "fa fa-chevron-down",
-        previous: "fa fa-angle-double-left",
-        next: "fa fa-angle-double-right",
-        close: "fa fa-times",
-        clear: "fa fa-trash",
-        today: "fa fa-home",
-      },
-    },
   };
 
-  console.log("environment", environment);
+  console.log('environment', environment);
 
-  if (environment === "development") {
+  if (environment === 'development') {
     ENV.keycloakConfig = {
-      realm: "ScienceBase-B",
-      clientId: "catalog",
-      url: "https://www.sciencebase.gov/auth",
+      realm: 'ScienceBase-B',
+      clientId: 'catalog',
+      url: 'https://www.sciencebase.gov/auth',
     };
   }
 
-  if (environment === "test") {
+  if (environment === 'test') {
     // Testem prefers this...
-    ENV.rootURL = "/";
-    ENV.locationType = "history";
+    ENV.rootURL = '/';
+    ENV.locationType = 'history';
 
-    ENV["ember-local-storage"] = {
-      namespace: "test",
+    ENV['ember-local-storage'] = {
+      namespace: 'test',
     };
 
     // keep test console output quieter
     ENV.APP.LOG_ACTIVE_GENERATION = false;
     ENV.APP.LOG_VIEW_LOOKUPS = false;
 
-    ENV.APP.rootElement = "#ember-testing";
+    ENV.APP.rootElement = '#ember-testing';
     ENV.APP.autoboot = false;
   }
 
-  if (environment === "staging") {
-    ENV.rootURL = "/";
-    ENV.locationType = "history";
+  if (environment === 'staging') {
+    ENV.rootURL = '/';
+    ENV.locationType = 'history';
   }
 
-  if (environment === "production") {
-    ENV.locationType = "history";
+  if (environment === 'production') {
+    ENV.locationType = 'history';
     ENV.keycloakConfig = {
-      realm: "ScienceBase",
-      clientId: "catalog",
-      url: "https://www.sciencebase.gov/auth",
+      realm: 'ScienceBase',
+      clientId: 'catalog',
+      url: 'https://www.sciencebase.gov/auth',
     };
   }
 
-  if (deployTarget === "dev") {
-    ENV.rootURL = "/";
-    ENV.locationType = "history";
+  if (deployTarget === 'dev') {
+    ENV.rootURL = '/';
+    ENV.locationType = 'history';
   }
   return ENV;
 };

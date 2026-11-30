@@ -33,6 +33,9 @@ import { singularize } from 'ember-inflector';
 function patchSchemaService(schema, store) {
   schema._loadModelSchema = function (type) {
     const modelClass = getOwner(store).factoryFor(`model:${type}`).class;
+    if (!modelClass.modelName) {
+      modelClass.modelName = type;
+    }
     const attributeMap = modelClass.attributes;
     const attributes = Object.create(null);
     attributeMap.forEach((meta, name) => (attributes[name] = meta));
@@ -157,7 +160,15 @@ export default class ExtendedStoreService extends Store {
   }
 
   instantiateRecord(...args) {
-    return instantiateRecord.call(this, ...args);
+    const record = instantiateRecord.call(this, ...args);
+    // In ember-data 5.x (@warp-drive/legacy), synthesized RecordState getters
+    // like `isLoaded` and `isSaving` no longer trigger classic Ember
+    // `observer('isLoaded')` notifications. Trigger the initial load lifecycle
+    // once the record instance is created from the cache.
+    if (record && !record.isNew && typeof record.triggerLoaded === 'function') {
+      record.triggerLoaded();
+    }
+    return record;
   }
 
   teardownRecord(...args) {

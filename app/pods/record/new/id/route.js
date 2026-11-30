@@ -115,8 +115,9 @@ export default class IdRoute extends Route {
       return false;
     }
 
+    @action
     error(error) {
-      if (error instanceof NotFoundError) {
+      if (error instanceof NotFoundError || error?.message?.includes('not found')) {
         this.flashMessages.warning(
           'No record found! Re-directing to new record...'
         );

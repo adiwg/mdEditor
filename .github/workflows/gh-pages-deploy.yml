@@ -4,12 +4,21 @@ on:
   push:
     branches:
       - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
 
 jobs:
-  build:
+  build-and-deploy:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: master
+          fetch-depth: 0
 
       - name: Use Node.js
         uses: actions/setup-node@v5
@@ -17,59 +26,280 @@ jobs:
           node-version: '20'
           package-manager-cache: false
 
-      - name: enable corepack
+      - name: Enable Corepack
         run: corepack enable
 
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Prepare version and CHANGELOG.md
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --tags --force
+
+          # 1. Determine release version from package.json (strip -dev.* / -staging.* / -develop.*)
+          raw_version=$(node -p "require('./package.json').version")
+          base_version=$(echo "$raw_version" | sed -E 's/-.*$//')
+
+          # Find the previous release tag
+          prev_tag=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          echo "Previous tag: ${prev_tag:-none}, package.json version: $raw_version (base: $base_version)"
+
+          # If this commit merely merged a chore/release-sync PR where v$base_version was already tagged
+          if [[ "${{ github.event.head_commit.message }}" == *"chore(release):"* ]] && git rev-parse "v$base_version" >/dev/null 2>&1; then
+            echo "This push is a release-sync commit for an already-tagged release (v$base_version). Skipping re-release."
+            echo "skip_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # If v$base_version tag already exists from an earlier release, increment patch version
+          if git rev-parse "v$base_version" >/dev/null 2>&1; then
+            IFS='.' read -r major minor patch <<< "$base_version"
+            patch=$((patch + 1))
+            release_version="${major}.${minor}.${patch}"
+          else
+            release_version="$base_version"
+          fi
+          version_tag="v$release_version"
+          echo "Resolved release version: $release_version ($version_tag)"
+
+          # 2. Update package.json to the clean release version
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = process.argv[1];
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          ' "$release_version"
+
+          # 3. Generate CHANGELOG.md entry if not already present for this version
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+
+            const versionTag = process.argv[1];
+            const prevTag = process.argv[2];
+            const repoUrl = "https://github.com/adiwg/mdEditor";
+            const dateStr = new Date().toISOString().slice(0, 10);
+
+            const changelogPath = "CHANGELOG.md";
+            const changelog = fs.existsSync(changelogPath)
+              ? fs.readFileSync(changelogPath, "utf8")
+              : "# Changelog for [mdEditor](https://github.com/adiwg/mdEditor)\n\n";
+
+            if (changelog.includes(`## ${versionTag} `) || changelog.includes(`## ${versionTag}\n`)) {
+              console.log(`CHANGELOG.md already contains an entry for ${versionTag}.`);
+              const escaped = versionTag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const match = changelog.match(new RegExp(`## ${escaped}[^\\n]*\\n([\\s\\S]*?)(?=\\n## v|$)`));
+              fs.writeFileSync("RELEASE_NOTES.md", match ? match[1].trim() : `Automated release for version ${versionTag}.`);
+              process.exit(0);
+            }
+
+            const range = prevTag ? `${prevTag}..HEAD` : "HEAD";
+            const logOutput = execSync(`git log ${range} --no-merges --pretty=format:"%s"`, { encoding: "utf8" });
+            const mergeOutput = execSync(`git log ${range} --merges --pretty=format:"%s"`, { encoding: "utf8" });
+
+            const features = [];
+            const updates = [];
+            const fixes = [];
+            const prNumbers = new Set();
+
+            const extractPrs = (line) => {
+              const matches = line.matchAll(/#(\d+)/g);
+              for (const m of matches) prNumbers.add(m[1]);
+            };
+
+            for (const line of mergeOutput.split("\n").filter(Boolean)) {
+              const prMatch = line.match(/Merge pull request #(\d+)/);
+              if (prMatch) prNumbers.add(prMatch[1]);
+            }
+
+            const seen = new Set();
+            for (const rawLine of logOutput.split("\n").filter(Boolean)) {
+              const line = rawLine.trim();
+              if (!line || line.includes("[skip ci]") || /^chore(\(.*\))?:\s*(release|bump|sync|back-merge|merge)/i.test(line)) {
+                continue;
+              }
+              extractPrs(line);
+
+              const cleanLine = line.replace(
+                /#(\d+)/g,
+                (_, num) => `[#${num}](${repoUrl}/issues/${num})`
+              );
+              if (seen.has(cleanLine)) continue;
+              seen.add(cleanLine);
+
+              if (/^(feat|feature)(\(.*\))?:/i.test(line)) {
+                features.push(`  - ${cleanLine.replace(/^(feat|feature)(\(.*\))?:\s*/i, "")}`);
+              } else if (/^(fix|bug|hotfix)(\(.*\))?:/i.test(line)) {
+                fixes.push(`  - ${cleanLine.replace(/^(fix|bug|hotfix)(\(.*\))?:\s*/i, "")}`);
+              } else {
+                updates.push(`  - ${cleanLine.replace(/^[a-z]+(\(.*\))?:\s*/i, "")}`);
+              }
+            }
+
+            let entry = `## ${versionTag} (${dateStr})\n\n`;
+            if (features.length) {
+              entry += `### New features\n\n${features.join("\n")}\n\n`;
+            }
+            if (updates.length) {
+              entry += `### Updates\n\n${updates.join("\n")}\n\n`;
+            }
+            if (fixes.length) {
+              entry += `### Bug fixes\n\n${fixes.join("\n")}\n\n`;
+            }
+            if (!features.length && !updates.length && !fixes.length) {
+              entry += `### Updates\n\n  - Maintenance release ${versionTag}\n\n`;
+            }
+            if (prNumbers.size) {
+              const prLinks = Array.from(prNumbers)
+                .sort((a, b) => Number(a) - Number(b))
+                .map((num) => `  - ${repoUrl}/pull/${num}`)
+                .join("\n");
+              entry += `### Associated Pull requests\n\n${prLinks}\n\n`;
+            }
+            if (prevTag) {
+              entry += `**GitHub Changelog**: ${repoUrl}/compare/${prevTag}...${versionTag}\n`;
+            }
+
+            fs.writeFileSync("RELEASE_NOTES.md", entry.trim());
+
+            const lines = changelog.split("\n");
+            const firstHeaderIdx = lines.findIndex((l) => l.startsWith("## "));
+            let updatedChangelog;
+            if (firstHeaderIdx !== -1) {
+              updatedChangelog = [
+                ...lines.slice(0, firstHeaderIdx),
+                entry,
+                "",
+                ...lines.slice(firstHeaderIdx),
+              ].join("\n");
+            } else {
+              updatedChangelog = `${changelog.trimEnd()}\n\n${entry}\n`;
+            }
+
+            fs.writeFileSync(changelogPath, updatedChangelog);
+            console.log(`Updated CHANGELOG.md with ${versionTag}.`);
+          ' "$version_tag" "$prev_tag"
+
+          echo "skip_release=false" >> "$GITHUB_OUTPUT"
+          echo "version=$release_version" >> "$GITHUB_OUTPUT"
+          echo "version_tag=$version_tag" >> "$GITHUB_OUTPUT"
+
       - name: Install Dependencies
+        if: steps.release.outputs.skip_release != 'true'
         run: yarn install
 
-      - name: Build
+      - name: Build Production App
+        if: steps.release.outputs.skip_release != 'true'
         run: yarn build
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-output
-          path: dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: build-output
-          path: dist
-
       - name: Deploy to GitHub Pages
+        if: steps.release.outputs.skip_release != 'true'
         uses: peaceiris/actions-gh-pages@v3
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
 
       - name: Create Tag
-        id: create_tag
+        if: steps.release.outputs.skip_release != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Read version from package.json
-          version=$(node -p "require('./package.json').version")
-          version_tag="v$version"
-          echo "Version from package.json: $version_tag"
-          echo "version=$version_tag" >> $GITHUB_OUTPUT
-          git tag $version_tag
-          git push origin $version_tag
+          version_tag="${{ steps.release.outputs.version_tag }}"
+          echo "Tagging release: $version_tag"
+          git tag -f "$version_tag"
+          git push origin "$version_tag" --force
 
       - name: Create GitHub Release
+        if: steps.release.outputs.skip_release != 'true'
         uses: ncipollo/release-action@v1
         with:
-          tag: ${{ steps.create_tag.outputs.version }}
-          name: Release ${{ steps.create_tag.outputs.version }}
-          body: Automated release for version ${{ steps.create_tag.outputs.version }}.
+          tag: ${{ steps.release.outputs.version_tag }}
+          name: Release ${{ steps.release.outputs.version_tag }}
+          bodyFile: RELEASE_NOTES.md
           draft: false
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync CHANGELOG.md and version to master, develop, and staging
+        if: steps.release.outputs.skip_release != 'true' && github.repository == 'adiwg/mdEditor'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ steps.release.outputs.version }}"
+          version_tag="${{ steps.release.outputs.version_tag }}"
+
+          # Save generated CHANGELOG.md and package.json before branch checkouts
+          cp CHANGELOG.md /tmp/CHANGELOG.md.release
+          cp package.json /tmp/package.json.release
+
+          # Helper to push directly or fall back to opening a PR if branch protection blocks direct push
+          sync_branch() {
+            local target="$1"
+            git fetch origin "$target"
+            git checkout -B "$target" "origin/$target"
+            cp /tmp/CHANGELOG.md.release CHANGELOG.md
+            cp /tmp/package.json.release package.json
+
+            if git diff --quiet CHANGELOG.md package.json; then
+              echo "$target already has updated CHANGELOG.md and package.json."
+              return 0
+            fi
+
+            git add CHANGELOG.md package.json
+            git commit -m "chore(release): sync ${version_tag} changelog and version [skip ci]"
+
+            if git push origin "HEAD:$target" 2>/dev/null; then
+              echo "Pushed updated CHANGELOG.md and package.json directly to $target."
+            else
+              echo "Direct push to $target blocked by branch protection; opening/updating release sync PR..."
+              pr_branch="chore/release-sync-${version_tag}-into-${target}"
+              git push --force origin "HEAD:$pr_branch"
+              existing=$(gh pr list --base "$target" --head "$pr_branch" --state open --json number --jq 'length')
+              if [ "$existing" -eq 0 ]; then
+                gh pr create \
+                  --base "$target" \
+                  --head "$pr_branch" \
+                  --title "chore(release): sync ${version_tag} changelog and version into ${target}" \
+                  --body "Automated sync of \`CHANGELOG.md\` and \`package.json\` version (\`${version}\`) generated by the \`${version_tag}\` release on \`master\`."
+              fi
+            fi
+          }
+
+          sync_branch "master"
+          sync_branch "develop"
+
+          # Staging is unprotected: rebuild directly from develop + any updated release files + labeled PRs
+          git fetch origin develop staging
+          git checkout -B staging origin/develop
+          cp /tmp/CHANGELOG.md.release CHANGELOG.md
+          cp /tmp/package.json.release package.json
+          if ! git diff --quiet CHANGELOG.md package.json; then
+            git add CHANGELOG.md package.json
+            git commit -m "chore(release): sync ${version_tag} changelog and version [skip ci]"
+          fi
+
+          prs=$(gh pr list \
+            --state open \
+            --label "deploy:staging" \
+            --json number,headRefName,headRepositoryOwner \
+            --jq '.[] | select(.headRepositoryOwner.login == "adiwg") | "\(.number):\(.headRefName)"')
+
+          if [ -n "$prs" ]; then
+            for entry in $prs; do
+              pr_num="${entry%%:*}"
+              pr_branch="${entry#*:}"
+              git fetch origin "$pr_branch"
+              if ! git merge --no-ff --no-edit "origin/$pr_branch" -m "Merge PR #$pr_num ($pr_branch) into staging for user testing"; then
+                git merge --abort
+              fi
+            done
+          fi
+
+          git push --force-with-lease origin HEAD:staging
+          echo "Successfully synced staging with ${version_tag} changelog and version."

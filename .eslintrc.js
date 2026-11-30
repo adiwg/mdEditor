@@ -76,7 +76,6 @@ module.exports = {
         'config/**/*.js',
         'lib/*/index.js',
         'server/**/*.js',
-        'e2e/**/*.js',
       ],
       parserOptions: {
         sourceType: 'script',
@@ -95,6 +94,26 @@ module.exports = {
 
           // this can be removed once the following is fixed
           // https://github.com/mysticatea/eslint-plugin-node/issues/77
+          'node/no-unpublished-require': 'off',
+        }
+      ),
+    },
+    // Playwright E2E test files (run in Node, but page.evaluate callbacks reference browser globals)
+    {
+      files: ['e2e/**/*.js'],
+      parserOptions: {
+        sourceType: 'script',
+      },
+      env: {
+        browser: true,
+        node: true,
+        es6: true,
+      },
+      plugins: ['node'],
+      rules: Object.assign(
+        {},
+        require('eslint-plugin-node').configs.recommended.rules,
+        {
           'node/no-unpublished-require': 'off',
         }
       ),

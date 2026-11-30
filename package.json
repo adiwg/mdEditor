@@ -43,8 +43,7 @@
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "deploy": "gh-pages -d dist",
-    "postinstall": "patch-package",
-    "prepare": "husky"
+    "postinstall": "patch-package && husky"
   },
   "dependencies": {
     "@ember/string": "^3.1.1",

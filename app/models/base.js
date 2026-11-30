@@ -20,6 +20,14 @@ const Base = Model.extend({
   init() {
     this._super(...arguments);
 
+    if (this.isNew) {
+      this.eachAttribute((name, meta) => {
+        if (typeof meta.options?.defaultValue === 'function') {
+          this.set(name, this.get(name));
+        }
+      });
+    }
+
     // Do NOT eagerly read this.hasDirtyAttributes here (as this line used
     // to). ember-data 5.x's native hasDirtyAttributes is backed by
     // @warp-drive/legacy's decorateMethodV2/@memoized machinery, which its
@@ -29,15 +37,24 @@ const Base = Model.extend({
     // record creation throws "memoSignal is not a function". This app's
     // own hasDirtyHash (below) is the real dirty-tracking mechanism for
     // record/dictionary/contact and doesn't touch this broken getter.
+    scheduleOnce('afterRender', this, this.triggerLoaded);
+  },
+
+  triggerLoaded() {
+    if (this.isDestroyed || this.isDestroying) {
+      return;
+    }
+    if (!this._didLoadCalled) {
+      this._didLoadCalled = true;
+      this.applyPatch();
+      scheduleOnce('afterRender', this, this.isReady);
+    }
   },
 
   // Replace deprecated this.on('didLoad', ...) with observer on isLoaded
   observeLoaded: observer('isLoaded', function () {
     if (this.isLoaded && !this._didLoadCalled) {
-      this._didLoadCalled = true;
-      this.applyPatch();
-      // Schedule isReady after applyPatch completes (applyPatch uses once())
-      scheduleOnce('afterRender', this, this.isReady);
+      this.triggerLoaded();
     }
   }),
 
@@ -49,6 +66,42 @@ const Base = Model.extend({
     }
     this._wasSaving = this.isSaving;
   }),
+
+  // In ember-data 5.8 (@warp-drive/legacy), `isSaving` and `isReloading` are
+  // synthesized RecordState getters that never fire classic Ember
+  // `observer('isSaving')` / `observer('isReloading')` notifications. That
+  // caused `wasUpdated()` to never run after `save()`, leaving `currentHash`
+  // stale and `hasDirtyHash` permanently `true` — which made `observeAutoSave`
+  // re-save the record on every 750ms `hash-poll` tick indefinitely.
+  // Hooking `save()` and `reload()` directly guarantees `wasUpdated()` runs
+  // as soon as the persistence promise resolves, and `_autoSaveInFlight`
+  // prevents overlapping autosave calls while a save is still in flight.
+  save() {
+    this._autoSaveInFlight = true;
+    const promise = this._super(...arguments);
+
+    return Promise.resolve(promise)
+      .then((result) => {
+        if (!this.isDestroyed && !this.isDestroying) {
+          this.wasUpdated();
+        }
+        return result;
+      })
+      .finally(() => {
+        this._autoSaveInFlight = false;
+      });
+  },
+
+  reload() {
+    const promise = this._super(...arguments);
+
+    return Promise.resolve(promise).then((result) => {
+      if (!this.isDestroyed && !this.isDestroying) {
+        this.wasUpdated(this);
+      }
+      return result;
+    });
+  },
 
   settings: service(),
   schemas: service(),
@@ -95,7 +148,7 @@ const Base = Model.extend({
   // set up below) already captures "this record changed" independently.
   observeAutoSave: observer('hasDirtyHash', function () {
     once(this, function () {
-      if (this.isNew || this.isEmpty) {
+      if (this.isNew || this.isEmpty || this._autoSaveInFlight) {
         return;
       }
 
