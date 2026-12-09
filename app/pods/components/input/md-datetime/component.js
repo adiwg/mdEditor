@@ -14,6 +14,29 @@ import moment from 'moment';
 import dayjs from 'dayjs';
 
 const YEAR_GRID_SIZE = 12;
+const ISO_TZ_SUFFIX_RE = /(Z|[+-]\d{2}:?\d{2})$/i;
+
+function parseDateValue(val, formats) {
+  if (!val) {
+    return null;
+  }
+  if (val instanceof Date) {
+    return moment.utc(val);
+  }
+  if (typeof val === 'string') {
+    const zoned = moment.parseZone(val, moment.ISO_8601, true);
+    if (zoned.isValid()) {
+      return zoned;
+    }
+    if (formats.length) {
+      const parsed = moment.parseZone(val, formats);
+      if (parsed.isValid()) {
+        return parsed;
+      }
+    }
+  }
+  return moment(val, formats.length ? formats : null);
+}
 
 /**
  * Native HTML input[type] to use for a given dayjs/moment format string.
@@ -41,7 +64,11 @@ export default class MdDatetimeComponent extends Component {
    */
 
   classNames = ['md-datetime', 'md-input-input'];
-  classNameBindings = ['label:form-group', 'required'];
+  classNameBindings = [
+    'label:form-group',
+    'required',
+    'isTimeInput:md-datetime-time',
+  ];
 
   date = null;
   format = 'YYYY-MM-DDTHH:mm:ssZ';
@@ -75,39 +102,42 @@ export default class MdDatetimeComponent extends Component {
       defineProperty(
         this,
         '_date',
-        computed(`model.${valuePath}`, 'extraFormats.[]', {
-          get() {
-            let val = this.model?.[valuePath];
-            if (!val) return null;
-            if (val instanceof Date) return moment.utc(val);
-            let formats = [
-              this.altFormat,
-              this.format,
-              ...(this.extraFormats || []),
-            ].filter(Boolean);
-            return moment(val, formats.length ? formats : null);
-          },
-          set(key, value) {
-            let formatted = this.formatValue(value, `model.${valuePath}`);
-            return formatted;
-          },
-        })
+        computed(
+          `model.${valuePath}`,
+          'altFormat',
+          'extraFormats.[]',
+          'format',
+          'model',
+          {
+            get() {
+              let val = this.model?.[valuePath];
+              let formats = [
+                this.altFormat,
+                this.format,
+                ...(this.extraFormats || []),
+              ].filter(Boolean);
+              return parseDateValue(val, formats);
+            },
+            set(key, value) {
+              let formatted = this.formatValue(value, `model.${valuePath}`);
+              return formatted;
+            },
+          }
+        )
       );
     } else {
       defineProperty(
         this,
         '_date',
-        computed('date', 'extraFormats.[]', {
+        computed('altFormat', 'date', 'extraFormats.[]', 'format', {
           get() {
             let val = this.date;
-            if (!val) return null;
-            if (val instanceof Date) return moment.utc(val);
             let formats = [
               this.altFormat,
               this.format,
               ...(this.extraFormats || []),
             ].filter(Boolean);
-            return moment(val, formats.length ? formats : null);
+            return parseDateValue(val, formats);
           },
           set(key, value) {
             let formatted = this.formatValue(value, 'date');
@@ -131,7 +161,18 @@ export default class MdDatetimeComponent extends Component {
 
   willDestroyElement() {
     document.removeEventListener('click', this._handleOutsideClick, true);
+    if (this._activeTimePicker && this._activeTimePicker.parentNode) {
+      this._activeTimePicker.parentNode.removeChild(this._activeTimePicker);
+      this._activeTimePicker = null;
+    }
     super.willDestroyElement(...arguments);
+  }
+
+  get rawValue() {
+    if (!isBlank(this.model)) {
+      return this.model?.[this.valuePath];
+    }
+    return this.date;
   }
 
   get inputType() {
@@ -139,17 +180,21 @@ export default class MdDatetimeComponent extends Component {
   }
 
   /**
-   * The actual `type` attribute rendered on the native input. Year
-   * precision uses 'text' rather than 'number' -- the up/down spinner a
-   * `number` input gets is not a usable substitute for picking a year,
-   * so a custom year-grid popover is offered alongside it instead.
+   * The actual `type` attribute rendered on the native input. Both Year
+   * and Time precision use 'text': Year has no native HTML input type,
+   * and native `datetime-local` cannot display ISO-8601 timezone offsets,
+   * 'Z' designators, or raw timestamps without local-time conversion.
    */
   get htmlInputType() {
-    return this.inputType === 'number' ? 'text' : this.inputType;
+    return this.isYearInput || this.isTimeInput ? 'text' : this.inputType;
   }
 
   get isYearInput() {
     return this.inputType === 'number';
+  }
+
+  get isTimeInput() {
+    return this.inputType === 'datetime-local';
   }
 
   get selectedYear() {
@@ -198,14 +243,93 @@ export default class MdDatetimeComponent extends Component {
     set(this, 'isYearPickerOpen', false);
   }
 
+  @action
+  openTimePicker() {
+    const picker = document.createElement('input');
+    picker.type = 'datetime-local';
+    picker.step = '1';
+    picker.style.position = 'fixed';
+    picker.style.opacity = '0';
+    picker.style.pointerEvents = 'none';
+    picker.style.width = '0';
+    picker.style.height = '0';
+
+    const date = this._date;
+    if (date && date.isValid?.()) {
+      picker.value = date.format('YYYY-MM-DDTHH:mm:ss');
+    }
+
+    const cleanup = () => {
+      if (picker.parentNode) {
+        picker.parentNode.removeChild(picker);
+      }
+      if (this._activeTimePicker === picker) {
+        this._activeTimePicker = null;
+      }
+    };
+
+    picker.addEventListener('change', () => {
+      if (picker.value) {
+        this.applyPickedTimeValue(picker.value);
+      }
+      cleanup();
+    });
+
+    picker.addEventListener('blur', cleanup);
+
+    this._activeTimePicker = picker;
+    this.element.appendChild(picker);
+
+    if (typeof picker.showPicker === 'function') {
+      try {
+        picker.showPicker();
+      } catch (e) {
+        picker.focus();
+        picker.click();
+      }
+    } else {
+      picker.focus();
+      picker.click();
+    }
+  }
+
+  applyPickedTimeValue(picked) {
+    const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(picked)
+      ? `${picked}:00`
+      : picked;
+
+    const raw = this.rawValue;
+    let nextValue;
+
+    if (typeof raw === 'string' && raw.trim()) {
+      const tzMatch = raw.trim().match(ISO_TZ_SUFFIX_RE);
+      nextValue = tzMatch ? `${normalized}${tzMatch[1]}` : normalized;
+    } else {
+      nextValue = dayjs(normalized).format(this.altFormat || this.format);
+    }
+
+    set(this, '_date', nextValue);
+  }
+
   /**
-   * Value formatted for the native input[type] in `inputType` - the
-   * browser requires a specific format per input type, independent of
-   * `format`/`altFormat` (which only control the value written back to
-   * the model, via `formatValue`).
+   * Value formatted for the rendered input. For Time precision, string
+   * values are displayed verbatim so ISO-8601 offsets, 'Z', seconds, and
+   * raw no-offset timestamps are preserved without local-time conversion.
    */
   get nativeValue() {
     const date = this._date;
+    const raw = this.rawValue;
+
+    if (this.isTimeInput) {
+      if (typeof raw === 'string') {
+        return raw;
+      }
+      if (!date || !date.isValid?.()) {
+        return '';
+      }
+      return date.format(this.altFormat || this.format);
+    }
+
     if (!date || !date.isValid?.()) {
       return '';
     }
@@ -217,7 +341,6 @@ export default class MdDatetimeComponent extends Component {
         return date.format('YYYY-MM');
       case 'number':
         return date.format('YYYY');
-      case 'datetime-local':
       default:
         return date.format('YYYY-MM-DDTHH:mm');
     }
@@ -242,7 +365,9 @@ export default class MdDatetimeComponent extends Component {
     }
 
     let formattedDate;
-    if (this.precision === 'Time') {
+    if (this.isTimeInput && typeof value === 'string') {
+      formattedDate = value;
+    } else if (this.precision === 'Time') {
       formattedDate = dayjs(value).format('YYYY-MM-DDTHH:mm:ss[Z]');
     } else {
       formattedDate = dayjs(value).format(this.altFormat || this.format);

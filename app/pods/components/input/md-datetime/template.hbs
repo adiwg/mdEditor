@@ -22,6 +22,15 @@
     >
       {{fa-icon 'calendar'}}
     </button>
+  {{else if this.isTimeInput}}
+    <button
+      type='button'
+      class='md-datetime-time-toggle btn btn-link'
+      title='Choose date and time'
+      {{on 'click' this.openTimePicker}}
+    >
+      {{fa-icon 'calendar'}}
+    </button>
   {{/if}}
   {{#if this.showClear}}
     <button
