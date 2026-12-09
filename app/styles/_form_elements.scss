@@ -50,7 +50,7 @@
   }
 }
 
-.ember-power-select-option>.md-select-option.with-tip {
+.ember-power-select-option > .md-select-option.with-tip {
   @include text-overflow;
 
   display: list-item;
@@ -77,13 +77,13 @@
 // Zebra-striping
 form {
   .table-striped {
-    >tbody>tr:nth-of-type(odd) {
+    > tbody > tr:nth-of-type(odd) {
       background-color: lighten($brand-info, 45);
     }
   }
 
   .table-hover {
-    >tbody>tr:hover {
+    > tbody > tr:hover {
       background-color: lighten($brand-info, 42);
     }
   }
@@ -93,7 +93,7 @@ form {
   }
 
   &.no-gutter {
-    .form-group>* {
+    .form-group > * {
       padding-left: 0;
       padding-right: 0;
     }
@@ -103,13 +103,13 @@ form {
 //borrowed from Bootstrap v4
 .label-pill {
   border-radius: 10rem;
-  padding-left: .6em;
-  padding-right: .6em;
+  padding-left: 0.6em;
+  padding-right: 0.6em;
 }
 
 .panel-title {
   .label-pill {
-    font-size: .7em;
+    font-size: 0.7em;
     vertical-align: middle;
   }
 }
@@ -118,7 +118,7 @@ form {
 .md-input-input {
   position: relative;
 
-  >input[placeholder] {
+  > input[placeholder] {
     text-overflow: ellipsis;
     padding-right: 30px;
   }
@@ -127,6 +127,11 @@ form {
 .md-datetime {
   max-width: 220px;
   min-width: 190px;
+
+  &.md-datetime-time {
+    max-width: 300px;
+    min-width: 250px;
+  }
 
   input[type='text'] {
     padding-right: 50px;
@@ -139,7 +144,8 @@ form {
   top: 0;
 }
 
-.md-datetime-year-toggle {
+.md-datetime-year-toggle,
+.md-datetime-time-toggle {
   position: absolute;
   right: 25px;
   top: 0;
@@ -206,7 +212,7 @@ form {
   .ember-power-select-trigger {
     background-color: $brand-primary;
 
-    &[aria-disabled=true] {
+    &[aria-disabled='true'] {
       background-color: $gray-lighter;
     }
 
@@ -225,7 +231,7 @@ form {
   display: flex;
   margin-bottom: 5px;
 
-  >* {
+  > * {
     margin-right: 1em;
   }
 }

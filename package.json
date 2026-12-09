@@ -210,7 +210,7 @@
       "eslint --fix",
       "prettier --write"
     ],
-    "*.hbs": "DISABLE_V8_COMPILE_CACHE=1 ember-template-lint --fix",
+    "*.hbs": "env DISABLE_V8_COMPILE_CACHE=1 ember-template-lint --fix",
     "*.{scss,yaml}": "prettier --write"
   },
   "ember-addon": {
